@@ -34,7 +34,9 @@ The execution and overhead columns are the required RQ3 supporting metrics. [rq3
 
 ## Summary and explanation
 
-At 1024 MB and three concurrent users, the API workload had the lowest mean response time (34.68 ms) and highest successful throughput (85.97 requests/s), followed by data processing (756.42 ms; 3.98 requests/s) and CPU computation (1,203.13 ms; 2.49 requests/s). CPU response time was approximately 34.69 times API response time and 1.59 times data response time. The API handler only validates and echoes a small request: its 1.60 ms execution duration accounts for about 4.6% of response time, with the remaining 95.4% represented by overhead. In contrast, execution accounts for about 97.1% of CPU response time and 94.9% of data response time. The CPU handler counts primes up to 500,000 by trial division; the data handler sorts, filters, and aggregates 300,000 in-memory records. Thus the observed CPU and data response times are dominated by function execution, while API response time is dominated by overhead. With a fixed number of users sending requests back to back, faster responses also permit greater throughput. These observations apply to the particular implementations and input sizes tested.
+Figure 4 shows a clear ordering in mean response time: api responds in 34.7 ms, data in 756.4 ms, and cpu in 1,203.1 ms. At the same memory and load, api is about 22 times faster than data and 35 times faster than cpu.
+
+Figure 5 shows the same ordering for successful throughput. The api workload achieves 85.97 requests/s, compared with 3.98 requests/s for data and 2.49 requests/s for cpu. Because each user sends another request as soon as the previous one finishes, shorter response times let more requests complete within the measurement window. These values represent throughput with three users, not maximum system capacity.
 
 The data workload creates its seeded dataset once when an execution environment is initialized. Each request still performs a full sort, filter, and aggregation. It does not fetch records from a database or remote storage, so its results should be described as in-memory processing rather than database or storage I/O performance. The common response handling and workload code are in [functions/](../functions/), and the frozen sizes and expected answers are in [experiment.json](../config/experiment.json).
 
@@ -58,28 +60,29 @@ The ordering API < data < CPU for response time holds in every round. Mean respo
 
 ## Final report statistical result
 
-Statistical result. The two planned RQ3 comparisons in Table 11 use two-sided Welch tests on three run means per setup. For api minus data, the mean response-time difference is −721.7 ms (95% CI [−850.4, −593.0] ms; p = 0.00169). For data minus cpu, the difference is −446.7 ms (95% CI [−554.0, −339.4] ms; p = 0.000894). Both difference intervals exclude zero, supporting the ordering api < data < cpu at 1024 MB and 3 VUs. Both decisions remain significant after Holm adjustment across the six planned comparisons (adjusted p = 0.00507 and 0.00358), and pairing runs by round gives the same decisions (p = 0.00159 and 0.00154). These are comparisons of mean response time, not separate tests of execution time, overhead, or throughput. At fixed concurrency with zero think time, throughput follows approximately X = N / R, explaining its reverse ordering. The three repetitions limit precision and generalization beyond the tested implementations and input sizes.
+At 1024 MB and three users, api was faster than data in every round, and data was faster than cpu. Table 11 compares the mean response times from the three runs per workload. For api minus data, the difference was −721.73 ms (95% CI −850.44 to −593.03 ms, p = 0.0017). For data minus cpu, it was −446.71 ms (95% CI −554.02 to −339.40 ms, p = 0.0009). Both intervals fall below zero, and both differences remain significant after the Holm correction for the six planned comparisons.
 
 The source tables are the [final Welch comparisons](https://github.com/erioluwao/SENGG533-project/blob/5d8901218c520a9e87879694bfe1a3b6297ba036/analysis/final_comparisons.csv) and [round-paired sensitivity checks](https://github.com/erioluwao/SENGG533-project/blob/5d8901218c520a9e87879694bfe1a3b6297ba036/analysis/final_paired_sensitivity.csv). These intervals describe differences between run means rather than individual requests.
 
 ## Bottlenecks and memory limitation
 
-Table 10 provides a bottleneck analysis. Network and service front-end overhead account for approximately 95.4% of api response time, making residual overhead its dominant measured component; its handler only validates and returns a small JSON payload. Execution inside Lambda dominates cpu and data response time, accounting for 97.1% and 94.9%, respectively. The cpu workload counts primes up to 500,000, while data sorts, filters, and aggregates 300,000 in-memory records. Overhead is calculated as response time minus AWS execution duration; it is not an isolated network-latency measurement. The data workload also performs substantial computation and peaks at approximately 132 MB, well below even the 512 MB allocation. Its performance therefore does not demonstrate memory pressure or behaviour near the memory limit.
+Table 10 shows where the bottleneck was for each workload. The api handler ran for only 1.6 ms of a 34.7 ms response. The remaining 33.1 ms (95.4%) was overhead, which includes the network round trip and the Lambda front end. Our measurements group those delays together. For cpu and data, execution inside Lambda took up 97.1% and 94.9% of the response time, respectively.
+
+The data handler sorted, filtered and aggregated 300,000 records on each request. That takes substantial computation even when the records fit comfortably in memory. Across all data runs, peak memory use was about 132 MB, well below our smallest allocation of 512 MB. Lambda also gives a function more CPU time at higher memory settings [2], which is consistent with the speedup we saw. How the handler would perform close to its memory limit is still an open question.
 
 ## Load-generator location, hardware, and method
 
+Table 5. Load-generation machine and test environment
 
-
-| Load-generator detail | Recorded value |
-|---|---|
-| Location | Calgary, Alberta, Canada (documented in the repository) |
-| Laptop make/model | |
-| CPU model | |
-| RAM | |
-| Operating system and version | |
-| k6 version | |
-| Actual network connection / wired confirmation | |
-| Same machine and network used for all rounds — confirmation | |
+| Component | Configuration / location |
+| --- | --- |
+| Host machine | Apple MacBook Pro (Mac16,8) |
+| Processor / memory | Apple M4 Pro / 24 GB RAM |
+| Operating system | macOS 26.5 |
+| Load tool | Grafana k6 v2.3.0 |
+| Client location | Calgary, Alberta, Canada |
+| Connectivity | Wired, same network throughout |
+| Test execution | Parameterized k6 script and round runner on the client machine |
 
 ## Reproduce the RQ3 artifacts
 
@@ -93,4 +96,4 @@ The script reads the existing summary CSVs, verifies one configuration at 1024 M
 
 ## Individual contribution — Erioluwa (Member 4)
 
-Analysed per_config.csv and generated the response-time and throughput graphs comparing the api, cpu, and data workloads at 1024 MB and three concurrent users. Created the execution-versus-overhead table and wrote the RQ3 results and discussion. For the final report, interpreted the RQ3 confidence intervals and Welch comparisons, checked the Holm-adjusted and round-paired sensitivity results, and framed Table 10 as an analysis of overhead versus execution bottlenecks. Wrote the related-work coverage of Smith [3], Lu [4], and AWS architecture and runtime documentation [5], [6], and the closing research-gap paragraph. Incorporated the limitation that the computationally intensive data-processing workload did not approach its allocated memory limit.
+Erioluwa: Analysed per_config.csv and generated the response-time and throughput graphs comparing the api, cpu, and data workloads at 1024 MB and three concurrent users. Created the execution-versus-overhead table and wrote the RQ3 results and discussion. Interpreted the two RQ3 comparisons in Table 11 and used Table 10 to explain where each workload spent its time. Discussed why the data workload left memory pressure untested. Reviewed Smith [3], Lu [4] and the AWS documentation [5], [6], and wrote the closing paragraph of Section 2.2.
